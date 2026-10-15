@@ -309,7 +309,7 @@ class MumineenController extends Controller
             $validator = Validator::make($request->all(), [
                 'its'        => 'required|string|max:255|unique:t_mumineen,its,' . $m->id,
                 'name'       => 'required|string|max:255',
-                'gender'     => 'required|in:male,female',
+                'gender'     => 'nullable|in:male,female',
 
                 'sector'     => 'nullable|string|max:255',
                 'sub_sector' => 'nullable|string|max:255',
@@ -327,7 +327,7 @@ class MumineenController extends Controller
             $m->update([
                 'its'        => $request->its,
                 'name'       => $request->name,
-                'gender'     => $request->gender,
+                'gender'     => $request->filled('gender') ? $request->gender : $m->gender,
 
                 'sector'     => $request->sector ?? null,
                 'sub_sector' => $request->sub_sector ?? null,
@@ -446,6 +446,7 @@ class MumineenController extends Controller
                 'sector' => (string) ($hof->sector ?? ''),
                 'mobile' => (string) ($hof->mobile ?? ''),
                 'email'  => (string) ($hof->email ?? ''),
+                'gender' => (string) ($hof->gender ?? ''),
 
                 'sabeel' => [
                     'sabeel'   => (string) $famDue['sabeel'],
@@ -483,6 +484,14 @@ class MumineenController extends Controller
 
             // Fetch only FMs (Family Members) for this family_id
             // Order by family_its groups (highest age in group first), then age DESC within each group
+            $hofExists = MumineenModel::where('family_id', $familyId)
+                ->where('hof_type', 'HOF')
+                ->exists();
+
+            if (!$hofExists) {
+                return $this->error('Family not found.', 404);
+            }
+
             $members = MumineenModel::where('family_id', $familyId)
                 ->where('hof_type', 'FM')
                 ->where('status', 'active')
@@ -490,10 +499,6 @@ class MumineenController extends Controller
                 ->orderBy('family_its', 'asc')
                 ->orderBy('age', 'desc')
                 ->get();
-
-            if ($members->isEmpty()) {
-                return $this->error('Family not found or no active family members', 404);
-            }
 
             // Format members data
             $familyMembers = [];
@@ -523,6 +528,207 @@ class MumineenController extends Controller
 
         } catch (\Throwable $e) {
             return $this->serverError($e, 'Family members fetch failed');
+        }
+    }
+
+    /**
+     * Create a family member (FM) under an existing HOF family.
+     * POST /family_members/create/{family_id}
+     */
+    public function createFamilyMember(Request $request, $family_id)
+    {
+        try {
+            $familyId = (int) $family_id;
+
+            $hof = MumineenModel::where('family_id', $familyId)
+                ->where('hof_type', 'HOF')
+                ->where('status', 'active')
+                ->first();
+
+            if (!$hof) {
+                return $this->error('Family not found.', 404);
+            }
+
+            $validator = Validator::make($request->all(), [
+                'its'        => 'required|string|max:255|unique:t_mumineen,its',
+                'name'       => 'required|string|max:255',
+                'gender'     => 'required|in:male,female',
+                'sector'     => 'nullable|string|max:255',
+                'sub_sector' => 'nullable|string|max:255',
+                'mobile'     => 'nullable|string|max:255',
+                'email'      => 'nullable|email|max:255',
+                'age'        => 'nullable|integer|min:0|max:150',
+            ]);
+
+            if ($validator->fails()) {
+                return $this->validation($validator);
+            }
+
+            $its = trim((string) $request->its);
+
+            $row = MumineenModel::create([
+                'family_id'  => $familyId,
+                'hof_type'   => 'FM',
+                'its'        => $its,
+                'hof_its'    => $hof->its,
+                'family_its' => $hof->its,
+                'name'       => $request->name,
+                'sector'     => $request->sector ?? $hof->sector,
+                'sub_sector' => $request->sub_sector ?? $hof->sub_sector,
+                'mobile'     => $request->mobile ?? null,
+                'email'      => $request->email ?? null,
+                'gender'     => $request->gender,
+                'age'        => $request->filled('age') ? (int) $request->age : null,
+                'pic'        => $this->resolveMumineenPicUrl($its),
+                'status'     => 'active',
+                'external'   => false,
+            ]);
+
+            return $this->success('Family member added successfully', $row, 200);
+        } catch (\Throwable $e) {
+            return $this->serverError($e, 'Family member create failed');
+        }
+    }
+
+    /**
+     * Update a family member (FM).
+     * POST /family_members/update/{id}
+     */
+    public function updateFamilyMember(Request $request, $id)
+    {
+        try {
+            $fm = MumineenModel::where('hof_type', 'FM')->find($id);
+
+            if (!$fm) {
+                return $this->error('Family member not found.', 404);
+            }
+
+            $validator = Validator::make($request->all(), [
+                'its'        => 'required|string|max:255|unique:t_mumineen,its,' . $fm->id,
+                'name'       => 'required|string|max:255',
+                'gender'     => 'required|in:male,female',
+                'sector'     => 'nullable|string|max:255',
+                'sub_sector' => 'nullable|string|max:255',
+                'mobile'     => 'nullable|string|max:255',
+                'email'      => 'nullable|email|max:255',
+                'age'        => 'nullable|integer|min:0|max:150',
+            ]);
+
+            if ($validator->fails()) {
+                return $this->validation($validator);
+            }
+
+            $its = trim((string) $request->its);
+            $picUrl = $fm->pic;
+            if ($its !== (string) $fm->its) {
+                $picUrl = $this->resolveMumineenPicUrl($its);
+            }
+
+            $fm->update([
+                'its'        => $its,
+                'name'       => $request->name,
+                'gender'     => $request->gender,
+                'sector'     => $request->sector ?? null,
+                'sub_sector' => $request->sub_sector ?? null,
+                'mobile'     => $request->mobile ?? null,
+                'email'      => $request->email ?? null,
+                'age'        => $request->filled('age') ? (int) $request->age : null,
+                'pic'        => $picUrl,
+            ]);
+
+            return $this->success('Family member updated successfully', $fm->fresh(), 200);
+        } catch (\Throwable $e) {
+            return $this->serverError($e, 'Family member update failed');
+        }
+    }
+
+    /**
+     * Switch HOF with an existing family member in the same family.
+     * POST /family/{family_id}/switch-hof
+     * Body: { "member_id": 123 } or { "its": "..." }
+     */
+    public function switchHof(Request $request, $family_id)
+    {
+        try {
+            $familyId = (int) $family_id;
+
+            $validator = Validator::make($request->all(), [
+                'member_id' => 'nullable|integer',
+                'its'       => 'nullable|string|max:255',
+            ]);
+
+            if ($validator->fails()) {
+                return $this->validation($validator);
+            }
+
+            if (!$request->filled('member_id') && !$request->filled('its')) {
+                return $this->error('member_id or its is required.', 422);
+            }
+
+            return DB::transaction(function () use ($request, $familyId) {
+                $hof = MumineenModel::where('family_id', $familyId)
+                    ->where('hof_type', 'HOF')
+                    ->where('status', 'active')
+                    ->lockForUpdate()
+                    ->first();
+
+                if (!$hof) {
+                    return $this->error('Family not found.', 404);
+                }
+
+                $fmQuery = MumineenModel::where('family_id', $familyId)
+                    ->where('hof_type', 'FM')
+                    ->where('status', 'active')
+                    ->lockForUpdate();
+
+                if ($request->filled('member_id')) {
+                    $fmQuery->where('id', (int) $request->member_id);
+                } else {
+                    $fmQuery->where('its', trim((string) $request->its));
+                }
+
+                $fm = $fmQuery->first();
+                if (!$fm) {
+                    return $this->error('Family member not found in this family.', 404);
+                }
+
+                $newHofIts = (string) $fm->its;
+                $oldHofIts = (string) $hof->its;
+
+                // Demote current HOF → FM
+                $hof->update([
+                    'hof_type'   => 'FM',
+                    'hof_its'    => $newHofIts,
+                    'family_its' => $newHofIts,
+                ]);
+
+                // Promote selected FM → HOF
+                $fm->update([
+                    'hof_type'   => 'HOF',
+                    'hof_its'    => null,
+                    'family_its' => null,
+                ]);
+
+                // Point remaining FMs (except the demoted HOF, already updated) at the new HOF ITS
+                MumineenModel::where('family_id', $familyId)
+                    ->where('hof_type', 'FM')
+                    ->where('status', 'active')
+                    ->where('id', '!=', $hof->id)
+                    ->update([
+                        'hof_its'    => $newHofIts,
+                        'family_its' => $newHofIts,
+                    ]);
+
+                return $this->success('Head of Family switched successfully', [
+                    'family_id' => (string) $familyId,
+                    'previous_hof_its' => $oldHofIts,
+                    'new_hof_its' => $newHofIts,
+                    'hof' => $fm->fresh(),
+                    'demoted_member' => $hof->fresh(),
+                ], 200);
+            });
+        } catch (\Throwable $e) {
+            return $this->serverError($e, 'Switch HOF failed');
         }
     }
 

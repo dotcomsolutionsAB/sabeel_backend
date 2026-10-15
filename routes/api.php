@@ -82,6 +82,9 @@ Route::middleware('auth:sanctum', 'role:admin,user')->group(function () {
 
         Route::get('/family_details/{family_id}/retrieve/{id?}', [MumineenController::class, 'fetch_family_details']);
         Route::get('/family_members/retrieve/{family_id}', [MumineenController::class, 'fetchFamilyMembers']);
+        Route::post('/family_members/create/{family_id}', [MumineenController::class, 'createFamilyMember']);
+        Route::post('/family_members/update/{id}', [MumineenController::class, 'updateFamilyMember']);
+        Route::post('/family/{family_id}/switch-hof', [MumineenController::class, 'switchHof']);
         Route::get('/mumineen/list-all', [MumineenController::class, 'listAll']);
 
     // establishment route
