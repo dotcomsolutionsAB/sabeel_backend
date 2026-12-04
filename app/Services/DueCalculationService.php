@@ -67,31 +67,48 @@ class DueCalculationService
     }
 
     /**
-     * Total family due (all years) for validation. sabeel - receipts - advance_paid.
+     * Total family due (all years) for validation. Sum of per-year due minus pending advance_paid.
      */
     public function getFamilyTotalDue(int $familyId): float
     {
-        $totalSabeel = (float) MumineenSabeelModel::where('family_id', $familyId)->sum('sabeel');
-        $totalReceipts = (float) ReceiptModel::where('family_id', $familyId)
-            ->where('status', 'active')
-            ->sum('amount');
+        $rawTotalDue = $this->getFamilyRawTotalDue($familyId);
         $totalAdvancePaid = (float) AdvancePaidModel::where('family_id', $familyId)
             ->where('type', 'family')
             ->where('status', 'pending')
             ->sum('amount');
-        return max(0.0, $totalSabeel - $totalReceipts - $totalAdvancePaid);
+        return max(0.0, $rawTotalDue - $totalAdvancePaid);
     }
 
     /**
-     * Raw total family due (sabeel - receipts only). For advance_paid processing: amount can be applied up to this.
+     * Raw total family due (sum of max(0, sabeel - paid) per sabeel year).
+     * Matches getYearWiseDues and avoids receipts from years without sabeel rows offsetting current dues.
      */
     public function getFamilyRawTotalDue(int $familyId): float
     {
-        $totalSabeel = (float) MumineenSabeelModel::where('family_id', $familyId)->sum('sabeel');
-        $totalReceipts = (float) ReceiptModel::where('family_id', $familyId)
+        $sabeelByYear = MumineenSabeelModel::where('family_id', $familyId)
+            ->select('year', DB::raw('SUM(sabeel) as sabeel'))
+            ->groupBy('year')
+            ->get();
+
+        if ($sabeelByYear->isEmpty()) {
+            return 0.0;
+        }
+
+        $paidByYear = ReceiptModel::where('family_id', $familyId)
             ->where('status', 'active')
-            ->sum('amount');
-        return max(0.0, $totalSabeel - $totalReceipts);
+            ->select('year', DB::raw('SUM(amount) as paid'))
+            ->groupBy('year')
+            ->get()
+            ->keyBy('year');
+
+        $totalDue = 0.0;
+        foreach ($sabeelByYear as $row) {
+            $sabeel = (float) $row->sabeel;
+            $paid = (float) ($paidByYear->get($row->year)->paid ?? 0);
+            $totalDue += max(0.0, $sabeel - $paid);
+        }
+
+        return $totalDue;
     }
 
     /**
@@ -232,29 +249,46 @@ class DueCalculationService
      */
     public function getEstablishmentTotalDue($establishmentId): float
     {
-        $totalSabeel = (float) EstablishmentSabeelModel::where('establishment_id', $establishmentId)->sum('sabeel');
-        $totalReceipts = (float) ReceiptModel::where('establishment_id', $establishmentId)
-            ->where('status', 'active')
-            ->sum('amount');
+        $rawTotalDue = $this->getEstablishmentRawTotalDue($establishmentId);
         $totalAdvancePaid = (float) AdvancePaidModel::where('establishment_id', $establishmentId)
             ->where('type', 'establishment')
             ->where('status', 'pending')
             ->sum('amount');
-        return max(0.0, $totalSabeel - $totalReceipts - $totalAdvancePaid);
+        return max(0.0, $rawTotalDue - $totalAdvancePaid);
     }
 
     /**
-     * Raw total establishment due (sabeel - receipts only). For advance_paid processing: amount can be applied up to this.
+     * Raw total establishment due (sum of max(0, sabeel - paid) per sabeel year).
+     * Matches getYearWiseDues and avoids receipts from years without sabeel rows offsetting current dues.
      *
      * @param int|string $establishmentId
      */
     public function getEstablishmentRawTotalDue($establishmentId): float
     {
-        $totalSabeel = (float) EstablishmentSabeelModel::where('establishment_id', $establishmentId)->sum('sabeel');
-        $totalReceipts = (float) ReceiptModel::where('establishment_id', $establishmentId)
+        $sabeelByYear = EstablishmentSabeelModel::where('establishment_id', $establishmentId)
+            ->select('year', DB::raw('SUM(sabeel) as sabeel'))
+            ->groupBy('year')
+            ->get();
+
+        if ($sabeelByYear->isEmpty()) {
+            return 0.0;
+        }
+
+        $paidByYear = ReceiptModel::where('establishment_id', $establishmentId)
             ->where('status', 'active')
-            ->sum('amount');
-        return max(0.0, $totalSabeel - $totalReceipts);
+            ->select('year', DB::raw('SUM(amount) as paid'))
+            ->groupBy('year')
+            ->get()
+            ->keyBy('year');
+
+        $totalDue = 0.0;
+        foreach ($sabeelByYear as $row) {
+            $sabeel = (float) $row->sabeel;
+            $paid = (float) ($paidByYear->get($row->year)->paid ?? 0);
+            $totalDue += max(0.0, $sabeel - $paid);
+        }
+
+        return $totalDue;
     }
 
     /**
